@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
+import joblib
+import os
 
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
@@ -13,26 +15,27 @@ from sklearn.metrics import (
     classification_report
 )
 
+# PAGE SETTINGS
 st.set_page_config(
     page_title="Safe Banking AI",
     page_icon="🔐",
     layout="wide"
 )
 
-# Session state
-if "history" not in st.session_state:
-    st.session_state.history = []
+# SESSION STATE
+defaults = {
+    "history": [],
+    "model": None,
+    "metrics": None,
+    "last_result": None,
+    "model_features": None
+}
 
-if "model" not in st.session_state:
-    st.session_state.model = None
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
-if "metrics" not in st.session_state:
-    st.session_state.metrics = None
-
-if "last_result" not in st.session_state:
-    st.session_state.last_result = None
-
-# Styling - ORIGINAL DESIGN
+# ORIGINAL DESIGN
 st.markdown("""
 <style>
 .stApp {
@@ -62,7 +65,7 @@ h1, h2, h3 {
 st.title("🔐 Safe Banking AI")
 st.caption("AI-powered Credit Card Fraud Detection System")
 
-# Navigation
+# NAVIGATION
 page = st.sidebar.radio(
     "Navigation",
     [
@@ -73,7 +76,7 @@ page = st.sidebar.radio(
     ]
 )
 
-# Dataset
+# DATASET UPLOAD
 uploaded_file = st.sidebar.file_uploader(
     "Upload Credit Card CSV",
     type=["csv"]
@@ -92,16 +95,21 @@ try:
 except FileNotFoundError:
     st.error("creditcard.csv not found. Keep it in the same folder as app.py.")
     st.stop()
+
 except Exception as e:
     st.error(f"Could not read dataset: {e}")
     st.stop()
 
-# Data preparation
+# DATA PREPARATION
 X = df.drop("Class", axis=1)
 X = X.select_dtypes(include=[np.number])
 X = X.replace([np.inf, -np.inf], np.nan).fillna(0)
 
 y = df["Class"]
+
+if X.shape[1] == 0:
+    st.error("No numeric feature columns found.")
+    st.stop()
 
 if y.isna().any():
     st.error("Class column contains missing labels.")
@@ -110,11 +118,11 @@ if y.isna().any():
 try:
     y = y.astype(int)
 except Exception:
-    st.error("Class column must contain 0 (Normal) and 1 (Fraud).")
+    st.error("Class column must contain 0 and 1.")
     st.stop()
 
 if not set(y.unique()).issubset({0, 1}):
-    st.error("Class column must contain only 0 (Normal) and 1 (Fraud).")
+    st.error("Class column must contain only 0 and 1.")
     st.stop()
 
 if len(y.unique()) < 2:
@@ -125,7 +133,7 @@ if y.value_counts().min() < 2:
     st.error("Each class needs at least two records.")
     st.stop()
 
-# Train-test split
+# TRAIN TEST SPLIT
 X_train, X_test, y_train, y_test = train_test_split(
     X,
     y,
@@ -134,7 +142,7 @@ X_train, X_test, y_train, y_test = train_test_split(
     stratify=y
 )
 
-# Dashboard
+# DASHBOARD
 if page == "Dashboard":
 
     st.header("Banking Security Dashboard")
@@ -161,27 +169,61 @@ if page == "Dashboard":
     st.subheader("Dataset Preview")
     st.dataframe(df.head(10), use_container_width=True)
 
-# Fraud Prediction
+
+# FRAUD PREDICTION
 elif page == "Fraud Prediction":
 
     st.header("Fraud Prediction")
 
     if st.button("Train AI Model"):
 
-        with st.spinner("Training Random Forest model..."):
+        with st.spinner("Loading or training AI model..."):
 
-            model = RandomForestClassifier(
-                n_estimators=50,
-                random_state=42,
-                class_weight="balanced",
-                n_jobs=-1
-            )
+            model = None
 
-            model.fit(X_train, y_train)
+            # LOAD SAVED MODEL IF FEATURES MATCH
+            if os.path.exists("model.pkl"):
+
+                try:
+                    saved_data = joblib.load("model.pkl")
+
+                    if (
+                        isinstance(saved_data, dict)
+                        and saved_data.get("features") == list(X.columns)
+                    ):
+                        model = saved_data["model"]
+                        st.info("Previously trained model loaded successfully.")
+
+                except Exception as e:
+                    st.warning(f"Saved model could not be loaded: {e}")
+
+            # TRAIN NEW MODEL IF NEEDED
+            if model is None:
+
+                model = RandomForestClassifier(
+                    n_estimators=50,
+                    random_state=42,
+                    class_weight="balanced",
+                    n_jobs=-1
+                )
+
+                model.fit(X_train, y_train)
+
+                # SAVE MODEL
+                joblib.dump(
+                    {
+                        "model": model,
+                        "features": list(X.columns)
+                    },
+                    "model.pkl"
+                )
+
+                st.info("New model trained and saved successfully.")
 
             predictions = model.predict(X_test)
 
             st.session_state.model = model
+            st.session_state.model_features = list(X.columns)
 
             st.session_state.metrics = {
                 "Accuracy": accuracy_score(y_test, predictions),
@@ -196,14 +238,18 @@ elif page == "Fraud Prediction":
                 )
             }
 
-        st.success("Model Trained Successfully!")
+        st.success("Model Ready Successfully!")
 
-    if st.session_state.model is not None:
+    # CHECK MODEL AVAILABILITY
+    if (
+        st.session_state.model is not None
+        and st.session_state.model_features == list(X.columns)
+    ):
 
         st.subheader("Select Transaction")
 
         st.info(
-            "Enter the transaction number from your uploaded dataset. "
+            "Enter the transaction number from your dataset. "
             "Transaction numbers start from 1."
         )
 
@@ -212,14 +258,13 @@ elif page == "Fraud Prediction":
             min_value=1,
             max_value=len(df),
             value=1,
-            step=1
+            step=1,
+            key="transaction_number"
         )
 
         if st.button("Predict Transaction"):
 
-            # Convert transaction number into dataset row
             row_index = int(transaction_index) - 1
-
             row = X.iloc[[row_index]]
 
             prediction = int(
@@ -248,24 +293,6 @@ elif page == "Fraud Prediction":
                 "FRAUD" if actual == 1 else "NORMAL"
             )
 
-            is_correct = prediction == actual
-
-            st.divider()
-
-            st.subheader(
-                f"Transaction Number: {int(transaction_index)}"
-            )
-
-            if prediction == 1:
-                st.error("🚨 FRAUD DETECTED")
-            else:
-                st.success("✅ NOT FRAUD - NORMAL TRANSACTION")
-
-            st.metric(
-                "Fraud Probability",
-                f"{fraud_probability:.2f}%"
-            )
-
             if fraud_probability >= 70:
                 risk = "High"
             elif fraud_probability >= 30:
@@ -273,75 +300,95 @@ elif page == "Fraud Prediction":
             else:
                 risk = "Low"
 
-            st.write("Risk Level:", risk)
-
-            st.progress(
-                min(max(fraud_probability / 100, 0.0), 1.0)
-            )
-
-            st.divider()
-
-            st.subheader("Actual Answer Verification")
-
-            col1, col2 = st.columns(2)
-
-            col1.metric("AI Prediction", predicted_text)
-            col2.metric("Actual Dataset Answer", actual_text)
-
-            if is_correct:
-                st.success(
-                    "Correct Prediction! AI matched the actual answer."
-                )
-            else:
-                st.warning(
-                    "Incorrect Prediction. AI did not match the actual answer."
-                )
-
             st.session_state.last_result = {
                 "Transaction Number": int(transaction_index),
                 "AI Prediction": predicted_text,
                 "Actual Answer": actual_text,
                 "Fraud Probability": round(fraud_probability, 2),
                 "Risk Level": risk,
-                "Correct Prediction": "Yes" if is_correct else "No"
+                "Correct Prediction": (
+                    "Yes" if prediction == actual else "No"
+                )
             }
 
-        if st.session_state.last_result is not None:
-
-            if st.button("Save Transaction Result"):
-
-                st.session_state.history.append(
-                    st.session_state.last_result.copy()
-                )
-
-                st.success("Transaction result saved!")
-
-        if st.session_state.history:
-
-            st.subheader("Transaction History")
-
-            history_df = pd.DataFrame(
-                st.session_state.history
-            )
-
-            st.dataframe(
-                history_df,
-                use_container_width=True
-            )
-
-            csv = history_df.to_csv(index=False).encode("utf-8")
-
-            st.download_button(
-                "Download History CSV",
-                csv,
-                "safe_banking_history.csv",
-                "text/csv"
-            )
-
     else:
-        st.info("Click 'Train AI Model' to begin.")
+        if st.session_state.model is None:
+            st.info("Click 'Train AI Model' to begin.")
+        else:
+            st.warning(
+                "The dataset features have changed. "
+                "Please train the model again."
+            )
 
-# NEW: FRAUD RECORDS SECTION
+    # DISPLAY LAST PREDICTION OUTSIDE BUTTON
+    # This keeps the result visible after Streamlit reruns.
+
+    if st.session_state.last_result is not None:
+
+        result = st.session_state.last_result
+
+        st.divider()
+
+        st.subheader(
+            f"Transaction Number: {result['Transaction Number']}"
+        )
+
+        if result["AI Prediction"] == "FRAUD":
+            st.error("🚨 FRAUD DETECTED")
+        else:
+            st.success("✅ NOT FRAUD - NORMAL TRANSACTION")
+
+        st.metric(
+            "Fraud Probability",
+            f"{result['Fraud Probability']:.2f}%"
+        )
+
+        st.write("Risk Level:", result["Risk Level"])
+
+        st.progress(
+            result["Fraud Probability"] / 100
+        )
+
+        st.divider()
+
+        st.subheader("Actual Answer Verification")
+
+        col1, col2 = st.columns(2)
+
+        col1.metric("AI Prediction", result["AI Prediction"])
+        col2.metric("Actual Dataset Answer", result["Actual Answer"])
+
+        if result["Correct Prediction"] == "Yes":
+            st.success("Correct Prediction! AI matched the actual answer.")
+        else:
+            st.warning("AI prediction did not match the actual answer.")
+
+        if st.button("Save Transaction Result"):
+
+            st.session_state.history.append(result.copy())
+
+            st.success("Transaction result saved!")
+
+    # TRANSACTION HISTORY
+    if st.session_state.history:
+
+        st.subheader("Transaction History")
+
+        history_df = pd.DataFrame(st.session_state.history)
+
+        st.dataframe(history_df, use_container_width=True)
+
+        csv = history_df.to_csv(index=False).encode("utf-8")
+
+        st.download_button(
+            "Download History CSV",
+            csv,
+            "safe_banking_history.csv",
+            "text/csv"
+        )
+
+
+# FRAUD RECORDS
 elif page == "Fraud Records":
 
     st.header("🚨 Fraud Records Database")
@@ -419,13 +466,19 @@ elif page == "Fraud Records":
     else:
         st.success("No fraud records found in this dataset.")
 
-# Model Performance
+
+# MODEL PERFORMANCE
 elif page == "Model Performance":
 
     st.header("Model Performance")
 
     if st.session_state.model is None:
+
         st.info("Go to Fraud Prediction and train the model first.")
+
+    elif st.session_state.model_features != list(X.columns):
+
+        st.warning("Dataset features changed. Please train the model again.")
 
     else:
 
@@ -467,5 +520,7 @@ elif page == "Model Performance":
             use_container_width=True
         )
 
+
+# SIDEBAR FOOTER
 st.sidebar.divider()
 st.sidebar.caption("Safe Banking AI | Educational Prototype")
