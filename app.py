@@ -17,7 +17,7 @@ from sklearn.metrics import (
 
 # PAGE SETTINGS
 st.set_page_config(
-    page_title="Safe Banking AI",
+    page_title="Fraud Detection Safety",
     page_icon="🔐",
     layout="wide"
 )
@@ -62,7 +62,7 @@ h1, h2, h3 {
 </style>
 """, unsafe_allow_html=True)
 
-st.title("🔐 Safe Banking AI")
+st.title("🔐 Fraud Detection Safety")
 st.caption("AI-powered Credit Card Fraud Detection System")
 
 # NAVIGATION
@@ -523,4 +523,4 @@ elif page == "Model Performance":
 
 # SIDEBAR FOOTER
 st.sidebar.divider()
-st.sidebar.caption("Safe Banking AI | Educational Prototype")
+st.sidebar.caption("Fraud Detection Safety | Educational Prototype")
