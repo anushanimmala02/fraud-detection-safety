@@ -29,7 +29,7 @@ This project uses the Random Forest Classifier to classify transactions into:
 - Fraudulent Transactions (1)
 
 ### Application
-Live Website: https://safe-banking-ai.streamlit.app/
+Live Website: https://fraud-detection-safety.streamlit.app/
 
 ### Project Purpose
 The main objective is to demonstrate how machine learning can help detect suspicious credit card transactions and support safer digital banking.
